@@ -25,8 +25,8 @@ export function detectHaitiOperator(phone: string): {
   const localPart = clean.startsWith('509') ? clean.slice(3) : clean;
 
   const prefix2 = localPart.slice(0, 2);
-  const moncashPrefixes = ['31', '34', '36', '37', '38', '39', '40', '41', '42', '43', '44', '46', '47', '48', '49'];
-  const natcashPrefixes = ['22', '28', '29', '32', '33', '35', '45', '55'];
+  const moncashPrefixes = ['31', '34', '36', '37', '38', '39', '44', '46', '47', '48', '49'];
+  const natcashPrefixes = ['22', '28', '29', '32', '33', '35', '40', '41', '42', '43', '45', '55'];
 
   if (moncashPrefixes.includes(prefix2)) {
     return { operator: 'MonCash', label: 'Digicel MonCash', logoColor: '#E60000', isDetected: true };

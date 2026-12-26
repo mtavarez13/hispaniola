@@ -1484,7 +1484,7 @@ Bonjou ${recipientName}! Ou resevwa ${calculatedHTG.toLocaleString()} HTG sou ko
                                   </span>
                                 )}
                               </div>
-                              <div className="text-[11px] text-muted-foreground">Prefijos: 31, 34, 36-44, 46-49</div>
+                              <div className="text-[11px] text-muted-foreground">Prefijos: 31, 34, 36-39, 44, 46-49</div>
                             </div>
                           </div>
                           {operator === "MonCash" && <CheckCircle2 className="w-5 h-5 text-[#E60000]" />}
@@ -1515,7 +1515,7 @@ Bonjou ${recipientName}! Ou resevwa ${calculatedHTG.toLocaleString()} HTG sou ko
                                   </span>
                                 )}
                               </div>
-                              <div className="text-[11px] text-muted-foreground">Prefijos: 22, 32, 33, 45, 55</div>
+                              <div className="text-[11px] text-muted-foreground">Prefijos: 22, 32, 33, 35, 40-43, 45, 55</div>
                             </div>
                           </div>
                           {operator === "NatCash" && <CheckCircle2 className="w-5 h-5 text-[#006699]" />}

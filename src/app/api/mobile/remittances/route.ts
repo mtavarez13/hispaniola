@@ -66,7 +66,7 @@ export async function POST(req: NextRequest) {
     String(body.operator || '').toLowerCase() === 'natcash' ? 'NatCash' : '';
   const recipientPhone = formatHaitiPhoneNumber(String(body.recipientPhone || ''));
   const detectedOperator = detectHaitiOperator(recipientPhone).operator;
-  const operator = detectedOperator !== 'Unknown' ? detectedOperator : requestedOperator;
+  const operator = requestedOperator || (detectedOperator !== 'Unknown' ? detectedOperator : '');
   let recipientName = String(body.recipientName || '').trim().slice(0, 100);
   const requestedAmount = roundMoney(Number(body.amount ?? body.amountUSD));
   const legacyAmountInUSD = body.amount == null;

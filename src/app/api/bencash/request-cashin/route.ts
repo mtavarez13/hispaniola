@@ -65,12 +65,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // El prefijo telefónico prevalece sobre una selección manual equivocada.
-    // En especial, 55xxxxxx y 50955xxxxxx siempre pertenecen a Natcom NatCash.
+    // La selección explícita determina el canal; el prefijo solo orienta cuando no se ha seleccionado uno.
     const normalizedSelected = String(operator || channel || '').trim().toLowerCase();
-    const resolvedOperator = detected.operator !== 'Unknown'
-      ? detected.operator
-      : normalizedSelected === 'natcash' ? 'NatCash' : 'MonCash';
+    const resolvedOperator = normalizedSelected === 'natcash' ? 'NatCash'
+      : normalizedSelected === 'moncash' ? 'MonCash' : detected.operator;
+    if (resolvedOperator === 'Unknown') {
+      return NextResponse.json({ resultCode: '422', resultMessage: 'Selecciona NatCash o MonCash para continuar.' }, { status: 422 });
+    }
     const isMoncash =
       resolvedOperator === 'MonCash';
 

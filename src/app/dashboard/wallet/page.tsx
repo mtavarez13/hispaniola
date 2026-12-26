@@ -203,6 +203,7 @@ function ClientWalletContent() {
   // --- FORM STATE: SEND REMITTANCE TO HAITI DIRECTLY WITH WALLET ---
   const [sendPhone, setSendPhone] = useState("50940885084");
   const [sendOperator, setSendOperator] = useState<"MonCash" | "NatCash">("MonCash");
+  const [manualSendOperator, setManualSendOperator] = useState(false);
   const [sendRecipientName, setSendRecipientName] = useState("");
   const [sendAmountUSD, setSendAmountUSD] = useState<number>(30);
   const [sendProcessing, setSendProcessing] = useState(false);
@@ -212,6 +213,7 @@ function ClientWalletContent() {
 
   // Auto detect operator from phone
   useEffect(() => {
+    if (manualSendOperator) return;
     const clean = sendPhone.replace(/\D/g, "");
     if (clean.length >= 8) {
       const detected = detectHaitiOperator(clean);
@@ -219,7 +221,7 @@ function ClientWalletContent() {
         setSendOperator(detected.operator);
       }
     }
-  }, [sendPhone]);
+  }, [sendPhone, manualSendOperator]);
 
   const sendAmountInUSD = primaryCurrency === "DOP" ? sendAmountUSD / rateDOP : primaryCurrency === "HTG" ? sendAmountUSD / rateHTG : sendAmountUSD;
   const sendFeeUSD = Math.round(sendAmountInUSD * (feePercent / 100) * 100) / 100;
@@ -729,7 +731,7 @@ function ClientWalletContent() {
                     <div className="grid grid-cols-2 gap-3">
                       <button
                         type="button"
-                        onClick={() => setSendOperator("MonCash")}
+                        onClick={() => { setSendOperator("MonCash"); setManualSendOperator(true); }}
                         className={`p-3 rounded-xl border-2 text-left transition-all flex items-center justify-between ${
                           sendOperator === "MonCash"
                             ? "border-red-600 bg-red-50/60 shadow-xs"
@@ -750,7 +752,7 @@ function ClientWalletContent() {
 
                       <button
                         type="button"
-                        onClick={() => setSendOperator("NatCash")}
+                        onClick={() => { setSendOperator("NatCash"); setManualSendOperator(true); }}
                         className={`p-3 rounded-xl border-2 text-left transition-all flex items-center justify-between ${
                           sendOperator === "NatCash"
                             ? "border-blue-600 bg-blue-50/60 shadow-xs"
