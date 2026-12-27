@@ -473,7 +473,7 @@ export class BencashDepositService {
     }];
   }
 
-  /** Genera la firma y el cuerpo oficiales v4 para confirmcashin. */
+  /** El DTO Swagger de producción no incluye verifyCode. */
   public getConfirmCashInSignatureCandidates(params: {
     requestId: number;
     txId: string;
@@ -482,18 +482,17 @@ export class BencashDepositService {
     privateKey: string;
   }) {
     return [{
-        id: 'official_v4_with_verify',
-        name: 'Firma oficial v4 con verifyCode (Minúsculas)',
+        id: 'production_dto',
+        name: 'Firma DTO de producción sin verifyCode (Minúsculas)',
         signature: this.generateConfirmCashInSignature({
           ...params,
-          includeVerifyCode: true,
+          includeVerifyCode: false,
           casing: 'lower',
           includeBraces: true,
         }),
         bodyData: {
           requestId: params.requestId,
           txId: params.txId,
-          verifyCode: params.verifyCode,
           isConfirm: params.isConfirm,
         },
     }];
@@ -840,7 +839,7 @@ export class BencashDepositService {
    */
   public async confirmCashIn(payload: ConfirmCashInPayload): Promise<ConfirmCashInResponse> {
     const rawBaseUrl = payload.baseUrl || this.baseUrl;
-    const activePrivateKey = payload.privateKey || this.privateKey;
+    const activePrivateKey = (payload.privateKey || this.privateKey || '').trim();
     const endpoint = resolveChannelEndpoint(rawBaseUrl, 'confirmcashin');
 
     const txId = payload.txId ? String(payload.txId).trim() : '';
@@ -921,20 +920,20 @@ export class BencashDepositService {
     // 1. Si existe un requestId previamente vinculado al txId en el requestcashin original,
     //    ESE ES EL VALOR OBLIGATORIO Y AUTORITATIVO que BenCash espera.
     // 2. Si no está en memoria, pero el payload trae un requestId válido (> 0), lo toma.
-    // 3. Como fallback genera uno válido
+    // 3. Si no se conoce el ID original, detener la confirmación.
     const linked = getLinkedRequestId(txId);
     let requestId: number;
     if (linked && linked > 0) {
+      if (payload.requestId != null && Number(payload.requestId) !== linked) {
+        return { resultCode: '409', resultMessage: 'El requestId indicado no coincide con la transacción original.', requestId: linked };
+      }
       requestId = linked;
-    } else if (
-      payload.requestId !== undefined &&
-      payload.requestId !== null &&
-      String(payload.requestId).trim().length > 0 &&
-      String(payload.requestId).trim() !== '0'
-    ) {
-      requestId = sanitizeRequestId(payload.requestId);
     } else {
-      requestId = sanitizeRequestId(payload.requestId);
+      const suppliedId = Number(payload.requestId);
+      if (!Number.isInteger(suppliedId) || suppliedId <= 0 || suppliedId > 2147483647) {
+        return { resultCode: '400', resultMessage: 'Se requiere el requestId original de la remesa. Recupera la solicitud existente antes de confirmar.' };
+      }
+      requestId = suppliedId;
     }
 
     // Asegura que la relación permanezca guardada en memoria y disco
@@ -1030,12 +1029,12 @@ export class BencashDepositService {
             };
           }
 
-          console.warn(`[BenCash confirm] Candidato de firma ${cand.name} reportó '${msg}'. Probando siguiente variante...`);
+          console.warn(`[BenCash confirm] Firma ${cand.name} rechazada para requestId ${requestId}: ${msg}`);
         }
 
         return {
           resultCode: String(lastResponse?.resultCode || '503'),
-          resultMessage: `Bencash API rechazó la firma en confirmcashin: "${lastErrorMsg}". Se probaron variantes DTO Swagger oficial sin verifyCode / con verifyCode / Mayúsculas / Minúsculas.`,
+          resultMessage: `BenCash rechazó la firma de confirmación del DTO de producción: "${lastErrorMsg}". Conserva el requestId ${requestId} y el txId ${txId} para verificar esta operación.`,
           message: lastErrorMsg,
           requestId,
         };
