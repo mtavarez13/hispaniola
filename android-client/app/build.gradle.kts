@@ -30,6 +30,15 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    flavorDimensions += "audience"
+    productFlavors {
+        create("customer") { dimension = "audience" }
+        create("hispapay") {
+            dimension = "audience"
+            applicationIdSuffix = ".agent"
+            versionName = "1.0.0"
+        }
+    }
 
     signingConfigs.getByName("debug") {
         enableV1Signing = true

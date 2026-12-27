@@ -14,8 +14,11 @@ export async function GET(req: NextRequest) {
     const identity = await requireAuthenticatedUser(req);
     if (identity.profile.role !== 'hispapay_agent') return NextResponse.json({ error: 'Acceso restringido' }, { status: 403 });
     const snapshots = await adminDb.collection('mobile_remittances').where('module', '==', 'hispapay').get();
-    const orders = snapshots.docs.map(doc => ({ ...doc.data(), id: doc.id })).filter((order: any) => order.status === 'pending' || order.assignedAgentUid === identity.uid);
-    return NextResponse.json({ success: true, orders });
+    const orders = snapshots.docs.map(doc => ({ ...doc.data(), id: doc.id, completedAtIso: doc.data().completedAt?.toDate?.().toISOString() || null })).filter((order: any) => order.status === 'pending' || order.assignedAgentUid === identity.uid);
+    const payments = await adminDb.collection('hispapay_agent_payments').where('agentUid', '==', identity.uid).get();
+    const settlements = payments.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    const unpaidBenefitDOP = orders.filter((order: any) => order.status === 'completed' && !order.agentSettlementId).reduce((sum, order: any) => sum + Number(order.agentBenefitDOP || 0), 0);
+    return NextResponse.json({ success: true, orders, agent: { name: identity.name, benefitPercent: Number(identity.profile.benefitRatePercent || 0), unpaidBenefitDOP: Math.round(unpaidBenefitDOP * 100) / 100 }, settlements });
   } catch { return NextResponse.json({ error: 'No se pudo cargar la bandeja' }, { status: 403 }); }
 }
 
@@ -36,7 +39,7 @@ export async function POST(req: NextRequest) {
       if (!order || order.module !== 'hispapay') throw new Error('Operación no encontrada');
       if (body.action === 'accept') {
         if (order.status !== 'pending') throw new Error('Esta operación ya fue aceptada');
-        transaction.update(ref, { status: 'processing', assignedAgentUid: identity.uid, assignedAgentName: identity.name, acceptedAt: FieldValue.serverTimestamp() });
+        transaction.update(ref, { status: 'processing', assignedAgentUid: identity.uid, assignedAgentName: identity.name, agentBenefitPercent: Math.max(0, Math.min(100, Number(identity.profile.benefitRatePercent || 0))), acceptedAt: FieldValue.serverTimestamp() });
         return { userId: String(order.userId), completed: false };
       }
       if (order.status !== 'processing' || order.assignedAgentUid !== identity.uid) throw new Error('Esta operación no está asignada a tu cuenta');
@@ -44,7 +47,8 @@ export async function POST(req: NextRequest) {
       const duplicateReference = adminDb.collection('hispapay_payout_references').doc(Buffer.from(`${order.operator}:${reference.toLowerCase()}`).toString('base64url'));
       if ((await transaction.get(duplicateReference)).exists) throw new Error('La referencia ya se utilizó');
       transaction.create(duplicateReference, { orderId: id, createdAt: FieldValue.serverTimestamp() });
-      transaction.update(ref, { status: 'completed', txId: reference, isConfirmed: true, completedAt: FieldValue.serverTimestamp() });
+      const agentBenefitDOP = Math.round(Number(order.amountDOP || 0) * Number(order.agentBenefitPercent || 0)) / 100;
+      transaction.update(ref, { status: 'completed', txId: reference, isConfirmed: true, agentBenefitDOP, completedAt: FieldValue.serverTimestamp() });
       transaction.set(adminDb.collection('accounting_ledger').doc(id), { status: 'completed', txId: reference, assignedAgentUid: identity.uid, completedAt: FieldValue.serverTimestamp() }, { merge: true });
       transaction.set(movementRef, { type: order.operator === 'NatCash' ? 'remittance_natcash' : 'remittance_moncash', direction: 'out', amount: order.amount, currency: order.sourceCurrency, amountDOP: order.amountDOP, amountHTG: order.amountHTG, operator: order.operator, recipientName: order.recipientName, recipientPhone: order.recipientPhone, txId: reference, status: 'completed', createdAt: FieldValue.serverTimestamp() }, { merge: true });
       return { userId: String(order.userId), completed: true };

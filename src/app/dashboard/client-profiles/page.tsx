@@ -24,6 +24,18 @@ export default function ClientProfilesPage() {
   const [saving, setSaving] = useState(false)
   const [creditingUid, setCreditingUid] = useState("")
 
+  const settleHispaPay = async () => {
+    if (!user || editing?.role !== 'hispapay_agent') return
+    const reference = window.prompt('Referencia del pago semanal ya realizado al agente:')?.trim()
+    if (!reference || !window.confirm('Registrar como pagados todos los beneficios completados pendientes de este agente?')) return
+    try {
+      const response = await fetch('/api/hispapay/settlements', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await user.getIdToken()}` }, body: JSON.stringify({ uid: editing.uid, reference }) })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error)
+      toast({ title: 'Liquidación registrada', description: `RD$${Number(data.amountDOP).toFixed(2)}` })
+    } catch (error) { toast({ variant: 'destructive', title: 'Error', description: error instanceof Error ? error.message : 'Error inesperado' }) }
+  }
+
   const load = useCallback(async () => {
     if (!user || userProfile?.role !== "admin") return
     setLoading(true)
@@ -85,7 +97,7 @@ export default function ClientProfilesPage() {
       <div className="space-y-1"><Label>Tarifa de remesa (%)</Label><Input type="number" min="0" max="100" step="0.01" value={editing.remittanceFeePercent} onChange={(e) => setEditing({ ...editing, remittanceFeePercent: Number(e.target.value) })} /><p className="text-[11px] text-muted-foreground">Se descuenta del monto enviado antes de convertirlo a gourdes.</p></div>
       <div className="space-y-1"><Label>Tasa de beneficio (%)</Label><Input type="number" min="0" max="100" step="0.01" value={editing.benefitRatePercent} onChange={(e) => setEditing({ ...editing, benefitRatePercent: Number(e.target.value) })} /><p className="text-[11px] text-muted-foreground">Se acumula en pesos dominicanos por cada remesa completada.</p></div>
       <div className="space-y-1"><Label>Beneficio acumulado</Label><Input value={`RD$${editing.benefitAccruedDOP.toFixed(2)}`} disabled /></div>
-      <div className="space-y-1 sm:col-span-2"><Label>Tipo de usuario</Label><select value={editing.role} onChange={(e) => setEditing({ ...editing, role: e.target.value as ProfileRow["role"] })} className="flex h-10 w-full rounded-md border px-3 text-sm"><option value="customer">Cliente</option><option value="agent">Agente</option><option value="hispapay_agent">Agente HispaPay</option></select></div>
+      <div className="space-y-1 sm:col-span-2"><Label>Tipo de usuario</Label><select value={editing.role} onChange={(e) => setEditing({ ...editing, role: e.target.value as ProfileRow["role"] })} className="flex h-10 w-full rounded-md border px-3 text-sm"><option value="customer">Cliente</option><option value="agent">Agente</option><option value="hispapay_agent">Agente HispaPay</option></select>{editing.role === 'hispapay_agent' && <Button variant="outline" onClick={settleHispaPay}>Registrar pago semanal de beneficios</Button>}</div>
       <div className="sm:col-span-2 space-y-3 rounded-xl border p-4"><div className="flex items-center justify-between gap-4"><div><Label htmlFor="thermal-receipts" className="flex items-center gap-2"><Printer className="h-4 w-4" /> Facturación térmica</Label><p className="mt-1 text-[11px] text-muted-foreground">Permite imprimir por Bluetooth y compartir el PDF por WhatsApp.</p></div><Switch id="thermal-receipts" checked={editing.thermalReceiptsEnabled} onCheckedChange={(checked) => setEditing({ ...editing, thermalReceiptsEnabled: checked })} /></div>{editing.thermalReceiptsEnabled && <div className="space-y-1"><Label>Ancho de papel</Label><select value={editing.receiptPaperWidthMm} onChange={(e) => setEditing({ ...editing, receiptPaperWidthMm: Number(e.target.value) === 78 ? 78 : 58 })} className="flex h-10 w-full rounded-md border px-3 text-sm"><option value={58}>58 mm · Impresora compacta</option><option value={78}>78 mm · Impresora estándar</option></select></div>}</div>
     </div>}<DialogFooter><Button variant="outline" onClick={() => setEditing(null)}>Cancelar</Button><Button onClick={save} disabled={saving || !editing?.name.trim()} className="gap-2">{saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Guardar cambios</Button></DialogFooter></DialogContent></Dialog>
   </div>

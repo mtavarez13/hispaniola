@@ -47,7 +47,9 @@ public final class HispaniolaMessagingService extends FirebaseMessagingService {
             channel.enableLights(true); channel.setLightColor(Color.rgb(16, 91, 196));
             manager.createNotificationChannel(channel);
         }
-        Intent intent = new Intent(context, MainActivity.class).setAction("OPEN_NOTIFICATIONS").putExtra("openNotifications", true);
+        Intent intent = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+        if (intent == null) return;
+        intent.setAction("OPEN_NOTIFICATIONS").putExtra("openNotifications", true);
         PendingIntent pending = PendingIntent.getActivity(context, 91, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         NotificationCompat.Builder notification = new NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_launcher).setContentTitle(title).setContentText(body)

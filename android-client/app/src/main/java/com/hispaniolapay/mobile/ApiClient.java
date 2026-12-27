@@ -64,6 +64,14 @@ final class ApiClient {
         return authorizedRequest(BuildConfig.APP_URL + "/api/mobile/account", "GET", null, 25000);
     }
 
+    JSONObject hispaPayOrders() throws Exception {
+        return authorizedRequest(BuildConfig.APP_URL + "/api/hispapay/agents", "GET", null, 25000);
+    }
+
+    JSONObject hispaPayAction(String id, String action, String reference) throws Exception {
+        return authorizedRequest(BuildConfig.APP_URL + "/api/hispapay/agents", "POST", new JSONObject().put("id", id).put("action", action).put("reference", reference), 25000);
+    }
+
     JSONObject updateProfile(JSONObject payload) throws Exception {
         return authorizedRequest(BuildConfig.APP_URL + "/api/mobile/profile", "PATCH", payload, 25000);
     }
