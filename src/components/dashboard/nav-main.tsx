@@ -63,6 +63,18 @@ export function NavMain({ user }: { user: UserProfile }) {
       show: !isOperationsAdmin,
     },
     {
+      title: "HispaPay",
+      icon: Send,
+      url: "/dashboard/hispapay",
+      show: !isOperationsAdmin,
+    },
+    {
+      title: "Bandeja HispaPay",
+      icon: MessageSquare,
+      url: "/dashboard/hispapay/agents",
+      show: role === 'hispapay_agent',
+    },
+    {
       title: "Recargas y servicios",
       icon: Zap,
       url: "/dashboard/recharges",

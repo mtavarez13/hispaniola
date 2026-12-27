@@ -14,6 +14,7 @@ import {
 import { convertCurrency, currencySymbol, fromUsd, getEffectiveRates, normalizeWalletCurrency, toUsd, type WalletCurrency } from '@/lib/currency';
 import { enqueueRemotePrintJob } from '@/lib/remote-print';
 import { rememberVerifiedNatCashHolder } from '@/lib/bencash/account-holder-cache';
+import { createAndPushMobileNotification } from '@/lib/mobile-notifications';
 
 export const dynamic = 'force-dynamic';
 
@@ -47,6 +48,7 @@ type Reservation =
     };
 
 export async function POST(req: NextRequest) {
+  const isHispaPay = req.nextUrl.pathname === '/api/hispapay/remittances';
   let identity: Awaited<ReturnType<typeof requireAuthenticatedUser>>;
   try {
     identity = await requireAuthenticatedUser(req);
@@ -72,6 +74,10 @@ export async function POST(req: NextRequest) {
   const legacyAmountInUSD = body.amount == null;
   const idempotencyKey = String(body.idempotencyKey || '').trim();
   const previewId = String(body.previewId || '').trim();
+  const senderName = isHispaPay ? String(body.senderName || '').trim().slice(0, 100) : identity.name;
+  if (isHispaPay && (!requestedOperator || senderName.length < 3 || previewId)) {
+    return NextResponse.json({ success: false, error: 'Selecciona el canal y escribe el nombre del cliente.' }, { status: 422 });
+  }
 
   if (!operator) return NextResponse.json({ success: false, error: 'Seleccione NatCash o MonCash' }, { status: 400 });
   if (!/^509\d{8}$/.test(recipientPhone)) {
@@ -94,8 +100,10 @@ export async function POST(req: NextRequest) {
   let fundsReserved = false;
 
   try {
-    const config = await getPersistentBencashServerConfig();
-    if (!config.privateKey) throw new MobileApiError(503, 'El canal de remesas no está configurado temporalmente');
+    const config = isHispaPay ? { privateKey: '', baseUrl: '' } : await getPersistentBencashServerConfig();
+    const hispaPayAgents = isHispaPay ? await adminDb.collection('users').where('role', '==', 'hispapay_agent').get() : null;
+    if (hispaPayAgents?.empty) throw new MobileApiError(503, 'No hay agentes HispaPay disponibles.');
+    if (!isHispaPay && !config.privateKey) throw new MobileApiError(503, 'El canal de remesas no está configurado temporalmente');
     let preparedPreview: Record<string, any> | null = null;
     let preparedPreviewRef: DocumentReference | null = null;
     if (previewId) {
@@ -150,18 +158,18 @@ export async function POST(req: NextRequest) {
       const balance = accountMode === 'postpaid' ? roundMoney(fromUsd(toUsd(principalBalanceDOP, 'DOP', effectiveRates), sourceCurrency, effectiveRates)) : walletBalance;
       const rateHTG = effectiveRates.usdToHtg;
       const rateDOP = effectiveRates.usdToDop;
-      const rateDOPToHTG = effectiveRates.dopToHtg;
-      const sourceAmount = legacyAmountInUSD && sourceCurrency !== 'USD' ? roundMoney(fromUsd(requestedAmount, sourceCurrency, effectiveRates)) : requestedAmount;
-      const amountUSD = roundMoney(toUsd(sourceAmount, sourceCurrency, effectiveRates));
+      const rateDOPToHTG = isHispaPay ? 2 : effectiveRates.dopToHtg;
+      const sourceAmount = isHispaPay ? roundMoney(convertCurrency(requestedAmount, 'DOP', sourceCurrency, effectiveRates)) : legacyAmountInUSD && sourceCurrency !== 'USD' ? roundMoney(fromUsd(requestedAmount, sourceCurrency, effectiveRates)) : requestedAmount;
+      const amountUSD = roundMoney(isHispaPay ? toUsd(requestedAmount, 'DOP', effectiveRates) : toUsd(sourceAmount, sourceCurrency, effectiveRates));
       if (amountUSD < 1 || amountUSD > 5000) throw new MobileApiError(422, 'El equivalente del envío debe estar entre US$1 y US$5,000');
-      const amountDOP = roundMoney(fromUsd(amountUSD, 'DOP', effectiveRates));
+      const amountDOP = isHispaPay ? requestedAmount : roundMoney(fromUsd(amountUSD, 'DOP', effectiveRates));
       const configuredFee = profile.remittanceFeePercent ?? settings.haitiPublicFeePercent ?? 8;
       const parsedFee = Number(configuredFee);
-      const feePercent = Number.isFinite(parsedFee) ? Math.max(0, Math.min(100, parsedFee)) : 8;
+      const feePercent = isHispaPay ? 10 : Number.isFinite(parsedFee) ? Math.max(0, Math.min(100, parsedFee)) : 8;
       const feeUSD = roundMoney(amountUSD * (feePercent / 100));
       const deliveredUSD = roundMoney(Math.max(0, amountUSD - feeUSD));
       const deliveredSource = roundMoney(Math.max(0, sourceAmount - sourceAmount * (feePercent / 100)));
-      const amountHTG = roundMoney(convertCurrency(deliveredSource, sourceCurrency, 'HTG', effectiveRates));
+      const amountHTG = isHispaPay ? roundMoney(amountDOP * 2 * 0.9) : roundMoney(convertCurrency(deliveredSource, sourceCurrency, 'HTG', effectiveRates));
       const benefitRatePercent = Math.max(0, Math.min(100, Number(profile.benefitRatePercent || 0)));
       const benefitEarnedDOP = roundMoney(amountDOP * benefitRatePercent / 100);
 
@@ -183,7 +191,8 @@ export async function POST(req: NextRequest) {
       transaction.create(remittanceRef, {
         userId: identity.uid,
         userEmail: identity.email,
-        senderName: identity.name,
+        senderName,
+        ...(isHispaPay ? { module: 'hispapay' } : {}),
         operator,
         recipientPhone,
         recipientName,
@@ -201,7 +210,7 @@ export async function POST(req: NextRequest) {
         benefitRatePercent,
         benefitEarnedDOP,
         accountMode,
-        status: 'processing',
+        status: isHispaPay ? 'pending' : 'processing',
         idempotencyKey,
         createdAt: FieldValue.serverTimestamp(),
         createdAtIso: new Date().toISOString(),
@@ -222,12 +231,19 @@ export async function POST(req: NextRequest) {
     }
     fundsReserved = true;
 
+    if (isHispaPay) {
+      await Promise.allSettled((hispaPayAgents?.docs || []).map(agent => createAndPushMobileNotification(agent.id, {
+        type: 'remittance', title: `Nueva remesa HispaPay ${operator}`, body: `Aceptar envío de ${reservation.amountHTG.toFixed(2)} HTG al +${recipientPhone}.`, referenceId: remittanceId,
+      })));
+      return NextResponse.json({ success: true, remittance: { id: remittanceId, status: 'pending', operator, recipientPhone, amountHTG: reservation.amountHTG } });
+    }
+
     let provider: any;
     if (operator === 'MonCash') {
       provider = await moncashRequestCashIn({
         toAccountNumber: recipientPhone,
         amount: reservation.amountHTG,
-        content: `HispaniolaPay móvil - ${recipientName}`,
+        content: `${isHispaPay ? 'HispaPay' : 'HispaniolaPay móvil'} - ${recipientName}`,
         baseUrl: config.baseUrl,
         privateKey: config.privateKey,
       });
@@ -259,7 +275,7 @@ export async function POST(req: NextRequest) {
       provider = await executeRequestCashIn({
         toAccountNumber: recipientPhone,
         amount: reservation.amountHTG,
-        content: `HispaniolaPay móvil - ${recipientName}`,
+        content: `${isHispaPay ? 'HispaPay' : 'HispaniolaPay móvil'} - ${recipientName}`,
         baseUrl: config.baseUrl,
         privateKey: config.privateKey,
         autoConfirm: true,
@@ -373,9 +389,9 @@ export async function POST(req: NextRequest) {
     await enqueueRemotePrintJob(identity.uid, {
       kind: 'remittance',
       transactionId: remittanceId,
-      title: `Remesa ${operator}`,
+      title: `${isHispaPay ? 'HispaPay' : 'Remesa'} ${operator}`,
       reference: txId || String(requestId || '') || remittanceId,
-      userName: identity.name,
+      userName: senderName,
       userCode: String(identity.profile?.clientCode || ''),
       provider: operator,
       recipientName: resolvedRecipientName,

@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
     await requireAdmin(req, { allowOperations: true });
     const snapshot = await adminDb.collection('users').limit(300).get();
     const profiles = snapshot.docs.map((doc) => ({ ...doc.data(), uid: doc.id }))
-      .filter((profile: any) => profile.role === 'customer' || profile.role === 'agent')
+      .filter((profile: any) => ['customer', 'agent', 'hispapay_agent'].includes(profile.role))
       .map((profile: any) => ({
         uid: profile.uid,
         name: clean(profile.name, 100), email: clean(profile.email, 150), phone: clean(profile.phone, 30),
@@ -52,7 +52,7 @@ export async function PATCH(req: NextRequest) {
     const idNumber = clean(body.idNumber, 40);
     const country = clean(body.country, 2).toUpperCase();
     const clientCode = clean(body.clientCode, 30).toUpperCase();
-    const role = body.role === 'agent' ? 'agent' : 'customer';
+    const role = body.role === 'hispapay_agent' ? 'hispapay_agent' : body.role === 'agent' ? 'agent' : 'customer';
     const primaryCurrency = normalizeWalletCurrency(body.primaryCurrency);
     const remittanceFeePercent = Math.round(Number(body.remittanceFeePercent ?? 8) * 100) / 100;
     const benefitRatePercent = Math.round(Number(body.benefitRatePercent || 0) * 100) / 100;
