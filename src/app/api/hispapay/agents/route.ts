@@ -39,6 +39,12 @@ export async function POST(req: NextRequest) {
       if (!order || order.module !== 'hispapay') throw new Error('Operación no encontrada');
       if (body.action === 'accept') {
         if (order.status !== 'pending') throw new Error('Esta operación ya fue aceptada');
+        const fundsRef = adminDb.collection('hispapay_agent_balances').doc(identity.uid);
+        const funds = (await transaction.get(fundsRef)).data() || {};
+        const amount = Math.round(Number(order.amountHTG) * 100) / 100;
+        if (!Number.isFinite(amount) || amount <= 0 || Number(funds.HTG || 0) < amount) throw new Error('Saldo operativo HTG insuficiente');
+        transaction.set(fundsRef, { HTG: Math.round((Number(funds.HTG || 0)-amount)*100)/100 }, {merge:true});
+        transaction.create(fundsRef.collection('movements').doc(`remittance_${id}`), {type:'remittance_reservation',amount,currency:'HTG',orderId:id,createdAt:FieldValue.serverTimestamp(),createdAtIso:new Date().toISOString()});
         transaction.update(ref, { status: 'processing', assignedAgentUid: identity.uid, assignedAgentName: identity.name, agentBenefitPercent: Math.max(0, Math.min(100, Number(identity.profile.benefitRatePercent || 0))), acceptedAt: FieldValue.serverTimestamp() });
         return { userId: String(order.userId), completed: false };
       }

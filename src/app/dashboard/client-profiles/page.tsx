@@ -23,6 +23,19 @@ export default function ClientProfilesPage() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [creditingUid, setCreditingUid] = useState("")
+  const fundHispaPay = async () => {
+    if (!user || editing?.role !== 'hispapay_agent') return
+    const currency = window.prompt('Moneda del fondo (HTG, DOP o USD):', 'HTG')?.trim().toUpperCase()
+    if (!currency || !['HTG','DOP','USD'].includes(currency)) return
+    const amount = Number(window.prompt(`Monto a acreditar en ${currency}:`))
+    if (!Number.isFinite(amount) || amount <= 0 || !window.confirm(`Acreditar ${amount} ${currency} al agente ${editing.name}?`)) return
+    try {
+      const response = await fetch('/api/hispapay/balances', {method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${await user.getIdToken()}`},body:JSON.stringify({action:'fund',uid:editing.uid,currency,amount,idempotencyKey:crypto.randomUUID()})})
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error)
+      toast({title:'Fondo operativo acreditado'})
+    } catch(error) { toast({variant:'destructive',title:'Error',description:error instanceof Error?error.message:'Error inesperado'}) }
+  }
 
   const settleHispaPay = async () => {
     if (!user || editing?.role !== 'hispapay_agent') return
@@ -99,6 +112,6 @@ export default function ClientProfilesPage() {
       <div className="space-y-1"><Label>Beneficio acumulado</Label><Input value={`RD$${editing.benefitAccruedDOP.toFixed(2)}`} disabled /></div>
       <div className="space-y-1 sm:col-span-2"><Label>Tipo de usuario</Label><select value={editing.role} onChange={(e) => setEditing({ ...editing, role: e.target.value as ProfileRow["role"] })} className="flex h-10 w-full rounded-md border px-3 text-sm"><option value="customer">Cliente</option><option value="agent">Agente</option><option value="hispapay_agent">Agente HispaPay</option></select>{editing.role === 'hispapay_agent' && <Button variant="outline" onClick={settleHispaPay}>Registrar pago semanal de beneficios</Button>}</div>
       <div className="sm:col-span-2 space-y-3 rounded-xl border p-4"><div className="flex items-center justify-between gap-4"><div><Label htmlFor="thermal-receipts" className="flex items-center gap-2"><Printer className="h-4 w-4" /> Facturación térmica</Label><p className="mt-1 text-[11px] text-muted-foreground">Permite imprimir por Bluetooth y compartir el PDF por WhatsApp.</p></div><Switch id="thermal-receipts" checked={editing.thermalReceiptsEnabled} onCheckedChange={(checked) => setEditing({ ...editing, thermalReceiptsEnabled: checked })} /></div>{editing.thermalReceiptsEnabled && <div className="space-y-1"><Label>Ancho de papel</Label><select value={editing.receiptPaperWidthMm} onChange={(e) => setEditing({ ...editing, receiptPaperWidthMm: Number(e.target.value) === 78 ? 78 : 58 })} className="flex h-10 w-full rounded-md border px-3 text-sm"><option value={58}>58 mm · Impresora compacta</option><option value={78}>78 mm · Impresora estándar</option></select></div>}</div>
-    </div>}<DialogFooter><Button variant="outline" onClick={() => setEditing(null)}>Cancelar</Button><Button onClick={save} disabled={saving || !editing?.name.trim()} className="gap-2">{saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Guardar cambios</Button></DialogFooter></DialogContent></Dialog>
+    </div>}<DialogFooter>{editing?.role === 'hispapay_agent' && <Button variant="outline" onClick={fundHispaPay}>Acreditar fondo operativo</Button>}<Button variant="outline" onClick={() => setEditing(null)}>Cancelar</Button><Button onClick={save} disabled={saving || !editing?.name.trim()} className="gap-2">{saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Guardar cambios</Button></DialogFooter></DialogContent></Dialog>
   </div>
 }
