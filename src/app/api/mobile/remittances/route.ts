@@ -48,7 +48,8 @@ type Reservation =
     };
 
 export async function POST(req: NextRequest) {
-  const isHispaPay = req.nextUrl.pathname === '/api/hispapay/remittances';
+  const isPrivateHispaPay = req.nextUrl.pathname === '/api/hispapay/private-remittances';
+  const isHispaPay = isPrivateHispaPay || req.nextUrl.pathname === '/api/hispapay/remittances';
   let identity: Awaited<ReturnType<typeof requireAuthenticatedUser>>;
   try {
     identity = await requireAuthenticatedUser(req);
@@ -158,25 +159,33 @@ export async function POST(req: NextRequest) {
       const balance = accountMode === 'postpaid' ? roundMoney(fromUsd(toUsd(principalBalanceDOP, 'DOP', effectiveRates), sourceCurrency, effectiveRates)) : walletBalance;
       const rateHTG = effectiveRates.usdToHtg;
       const rateDOP = effectiveRates.usdToDop;
-      const rateDOPToHTG = isHispaPay ? 2 : effectiveRates.dopToHtg;
-      const sourceAmount = isHispaPay ? roundMoney(convertCurrency(requestedAmount, 'DOP', sourceCurrency, effectiveRates)) : legacyAmountInUSD && sourceCurrency !== 'USD' ? roundMoney(fromUsd(requestedAmount, sourceCurrency, effectiveRates)) : requestedAmount;
+      const pricing = isHispaPay ? (await transaction.get(adminDb.collection('server_config').doc('hispapay_pricing'))).data() : undefined;
+      const access = isPrivateHispaPay ? (await transaction.get(adminDb.collection('hispapay_access').doc(identity.uid))).data() : undefined;
+      if (isPrivateHispaPay && access?.enabled !== true) throw new MobileApiError(403, 'El administrador debe autorizar este módulo');
+      const rateDOPToHTG = isHispaPay ? Number(pricing?.rate ?? (isPrivateHispaPay ? 1.9 : 2)) : effectiveRates.dopToHtg;
+      const privateFee = Number(access?.fee ?? 10);
+      if (isPrivateHispaPay && (!Number.isFinite(privateFee) || privateFee < 0 || privateFee > 100 || !Number.isFinite(rateDOPToHTG) || rateDOPToHTG <= 0)) throw new MobileApiError(422,'Configuración inválida');
+      const commissionDOP = isPrivateHispaPay ? roundMoney(requestedAmount * privateFee / 100) : 0;
+      const totalDOP = roundMoney(requestedAmount + commissionDOP);
+      const sourceAmount = isHispaPay ? roundMoney(convertCurrency(totalDOP, 'DOP', sourceCurrency, effectiveRates)) : legacyAmountInUSD && sourceCurrency !== 'USD' ? roundMoney(fromUsd(requestedAmount, sourceCurrency, effectiveRates)) : requestedAmount;
       const amountUSD = roundMoney(isHispaPay ? toUsd(requestedAmount, 'DOP', effectiveRates) : toUsd(sourceAmount, sourceCurrency, effectiveRates));
       if (amountUSD < 1 || amountUSD > 5000) throw new MobileApiError(422, 'El equivalente del envío debe estar entre US$1 y US$5,000');
       const amountDOP = isHispaPay ? requestedAmount : roundMoney(fromUsd(amountUSD, 'DOP', effectiveRates));
       const configuredFee = profile.remittanceFeePercent ?? settings.haitiPublicFeePercent ?? 8;
       const parsedFee = Number(configuredFee);
-      const feePercent = isHispaPay ? 10 : Number.isFinite(parsedFee) ? Math.max(0, Math.min(100, parsedFee)) : 8;
+      const feePercent = isPrivateHispaPay ? privateFee : isHispaPay ? 10 : Number.isFinite(parsedFee) ? Math.max(0, Math.min(100, parsedFee)) : 8;
       const feeUSD = roundMoney(amountUSD * (feePercent / 100));
-      const deliveredUSD = roundMoney(Math.max(0, amountUSD - feeUSD));
+      const deliveredUSD = isPrivateHispaPay ? amountUSD : roundMoney(Math.max(0, amountUSD - feeUSD));
       const deliveredSource = roundMoney(Math.max(0, sourceAmount - sourceAmount * (feePercent / 100)));
-      const amountHTG = isHispaPay ? roundMoney(amountDOP * 2 * 0.9) : roundMoney(convertCurrency(deliveredSource, sourceCurrency, 'HTG', effectiveRates));
+      const amountHTG = isPrivateHispaPay ? roundMoney(amountDOP * rateDOPToHTG) : isHispaPay ? roundMoney(amountDOP * rateDOPToHTG * 0.9) : roundMoney(convertCurrency(deliveredSource, sourceCurrency, 'HTG', effectiveRates));
+      if (isPrivateHispaPay && (Number(body.expectedTotalDOP) !== totalDOP || Number(body.expectedAmountHTG) !== amountHTG)) throw new MobileApiError(409, 'La cotización cambió. Actualiza la tasa y revisa el envío.');
       const benefitRatePercent = Math.max(0, Math.min(100, Number(profile.benefitRatePercent || 0)));
       const benefitEarnedDOP = roundMoney(amountDOP * benefitRatePercent / 100);
 
       if (balance < sourceAmount) {
         throw new MobileApiError(409, `Saldo insuficiente. Disponible: ${currencySymbol(sourceCurrency)}${balance.toFixed(2)}`);
       }
-      if (accountMode === 'prepaid' && principalBalanceDOP < amountDOP) {
+      if (principalBalanceDOP < amountDOP && (accountMode === 'prepaid' || isPrivateHispaPay)) {
         throw new MobileApiError(409, 'El fondo administrativo de remesas no tiene balance suficiente. Contacta a soporte.');
       }
 
@@ -186,13 +195,14 @@ export async function POST(req: NextRequest) {
       transaction.set(operationsRef, { principalBalanceDOP: roundMoney(principalBalanceDOP - amountDOP), currentOperatingBalanceDOP: roundMoney(principalBalanceDOP - amountDOP), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
       transaction.set(accountingLedgerRef, { type: accountMode === 'postpaid' ? 'postpaid_remittance' : 'remittance_operating_debit', direction: 'out', amountDOP, targetUid: identity.uid, targetName: identity.name, subAgentId: linkedSubAgentRef?.id || '', operator, recipientName, status: 'reserved', previousBalanceDOP: principalBalanceDOP, newBalanceDOP: roundMoney(principalBalanceDOP - amountDOP), description: `Remesa ${accountMode} ${operator}`, performedBy: identity.email, createdAt: FieldValue.serverTimestamp() });
       if (linkedSubAgentRef) {
-        transaction.set(linkedSubAgentRef, accountMode === 'postpaid' ? { postpaidUsedDOP: FieldValue.increment(amountDOP), updatedAtServer: FieldValue.serverTimestamp(), updatedAt: new Date().toISOString() } : { walletBalance: newWalletBalance, updatedAtServer: FieldValue.serverTimestamp(), updatedAt: new Date().toISOString() }, { merge: true });
+        transaction.set(linkedSubAgentRef, accountMode === 'postpaid' ? { postpaidUsedDOP: FieldValue.increment(isPrivateHispaPay ? totalDOP : amountDOP), updatedAtServer: FieldValue.serverTimestamp(), updatedAt: new Date().toISOString() } : { walletBalance: newWalletBalance, updatedAtServer: FieldValue.serverTimestamp(), updatedAt: new Date().toISOString() }, { merge: true });
       }
       transaction.create(remittanceRef, {
         userId: identity.uid,
         userEmail: identity.email,
         senderName,
         ...(isHispaPay ? { module: 'hispapay' } : {}),
+        ...(isPrivateHispaPay ? { pricingMode: 'additional_fee', commissionDOP, totalDOP } : {}),
         operator,
         recipientPhone,
         recipientName,

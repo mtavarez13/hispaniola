@@ -23,6 +23,8 @@ import {
 } from "lucide-react"
 
 import Link from "next/link"
+import { useEffect, useState } from "react"
+import { useAuth } from "@/lib/auth-context"
 import { useSidebar } from "@/components/ui/sidebar"
 import {
   SidebarGroup,
@@ -38,6 +40,9 @@ export function NavMain({ user }: { user: UserProfile }) {
   const { t } = useI18n();
   const { setOpenMobile, isMobile } = useSidebar();
   const role = user.role;
+  const {user: firebaseUser}=useAuth();
+  const [privateAccess,setPrivateAccess]=useState(false);
+  useEffect(()=>{let active=true;setPrivateAccess(false);if(firebaseUser)void firebaseUser.getIdToken().then(token=>fetch('/api/hispapay/pricing',{headers:{Authorization:`Bearer ${token}`},cache:'no-store'})).then(r=>r.json()).then(d=>{if(active)setPrivateAccess(d.enabled===true)}).catch(()=>{});return()=>{active=false}},[firebaseUser]);
   const isAdmin = role === 'admin';
   const canAccessSettings = isAdmin && user.canAccessSettings !== false;
   const canManageAdmins = isAdmin && user.canManageAdmins === true;
@@ -68,6 +73,8 @@ export function NavMain({ user }: { user: UserProfile }) {
       url: "/dashboard/hispapay",
       show: !isOperationsAdmin,
     },
+    { title: "HispaPay · Envío privado", icon: Send, url: "/dashboard/hispapay/private", show: privateAccess && !isOperationsAdmin },
+    { title: "Configuración HispaPay", icon: Settings, url: "/dashboard/hispapay/config", show: canAccessSettings },
     {
       title: "Bandeja HispaPay",
       icon: MessageSquare,
