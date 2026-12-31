@@ -34,7 +34,8 @@ export async function POST(req: NextRequest) {
     const uid = funding ? String(body.uid || '') : identity.uid;
     if (!uid || uid.includes('/')) throw new Error('Agente inválido');
     const profile = await adminDb.collection('users').doc(uid).get();
-    if (profile.data()?.role !== 'hispapay_agent') throw new Error('Agente no autorizado');
+    const assigned = funding ? (await adminDb.collection('hispapay_access').doc(uid).get()).data()?.enabled === true : false;
+    if (profile.data()?.role !== 'hispapay_agent' && !(funding && assigned && profile.data()?.role !== 'admin')) throw new Error('Agente no autorizado');
     const target = String(body.currency);
     if (funding ? !['HTG','DOP','USD'].includes(target) : !['DOP','USD'].includes(target) || body.action !== 'exchange') throw new Error('Operación inválida');
     const rates = await getEffectiveRates((await adminDb.collection('settings').doc('rates').get()).data() || {});

@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { formatHaitiPhoneNumber } from "@/lib/bencash/utils"
+import { downloadRemittanceReceipt58mm } from "@/lib/remittance/thermal-receipt-58mm"
 
 const money = (value: number) => value.toLocaleString("es-DO", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
@@ -18,12 +19,12 @@ export function HispaPayForm({ privateMode = false }: { privateMode?: boolean })
   const [recipientName, setRecipientName] = useState("")
   const [phone, setPhone] = useState("")
   const [amount, setAmount] = useState("")
-  const [pricing, setPricing] = useState<{rate:number;legacyRate?:number;fee:number;enabled:boolean}|null>(null)
+  const [pricing, setPricing] = useState<{rate:number;legacyRate?:number;fee:number;enabled:boolean;unlimited?:boolean;balanceDOP?:number}|null>(null)
   useEffect(()=>{if(!user)return; let active=true; void user.getIdToken().then(token=>fetch('/api/hispapay/pricing',{headers:{Authorization:`Bearer ${token}`},cache:'no-store'})).then(r=>{if(!r.ok)throw new Error();return r.json()}).then(p=>{if(active)setPricing(p)}).catch(()=>{if(active)setPricing({rate:2,fee:10,enabled:false})});return()=>{active=false}},[user])
   const [busy, setBusy] = useState(false)
   const [review, setReview] = useState(false)
   const [message, setMessage] = useState("")
-  const [result, setResult] = useState<{ status: string; id: string; txId?: string } | null>(null)
+  const [result, setResult] = useState<{ status: string; id: string; txId?: string; amountDOP?:number;totalDOP?:number;amountHTG?:number;feePercent?:number;createdAtIso?:string } | null>(null)
   const attempt = useRef<{ key: string; payload: string } | null>(null)
   const inFlight = useRef(false)
   const dop = Math.round(Number(amount) * 100) / 100
@@ -33,6 +34,12 @@ export function HispaPayForm({ privateMode = false }: { privateMode?: boolean })
   const total = Math.round((dop + (privateMode ? commission : 0))*100)/100
   const receive = Math.round(dop * rate * (privateMode ? 1 : 0.9) * 100) / 100
   const normalizedPhone = formatHaitiPhoneNumber(phone)
+  const receiptDOP = result?.amountDOP ?? dop
+  const receiptHTG = result?.amountHTG ?? receive
+  const receiptFee = result?.feePercent ?? fee
+  const receiptTotal = result?.totalDOP ?? total
+  const receiptMessage = result ? `HispaPay: ${result.status === 'completed' ? 'Remesa completada' : 'Solicitud registrada, pendiente de envío'}. Canal: ${operator}. Remitente: ${senderName}. Destinatario: ${recipientName}, +${normalizedPhone}. Envía RD$${money(receiptDOP)}. Recibe ${money(receiptHTG)} HTG. Comisión ${receiptFee}%. Total RD$${money(receiptTotal)}. Referencia: ${result.txId || result.id}. www.hispaniolapay.com` : ''
+  async function receipt(){if(!result)return;try{await downloadRemittanceReceipt58mm({id:result.id,requestId:'',txId:result.txId||result.id,operator,toAccountNumber:normalizedPhone,recipientName,senderName,amountUSD:0,amountSent:receiptDOP,sourceCurrency:'DOP',feeAmount:Math.round(receiptDOP*receiptFee)/100,amountHTG:receiptHTG,feeHTG:0,totalAmountHTG:receiptHTG,content:'HispaPay',status:result.status==='completed'?'confirmed':'pending',createdAt:result.createdAtIso||new Date().toISOString(),timestamp:Date.now()},undefined,receiptTotal)}catch{setMessage('No se pudo generar el recibo')}}
   const valid = Boolean(user && pricing && senderName.trim().length >= 3 && recipientName.trim().length >= 3 && /^509\d{8}$/.test(normalizedPhone) && Number.isFinite(dop) && dop > 0 && dop <= 500000)
 
   async function submit() {
@@ -54,6 +61,7 @@ export function HispaPayForm({ privateMode = false }: { privateMode?: boolean })
         setMessage("La operación requiere revisión. Consulta su estado antes de iniciar otra remesa.")
       } else if (response.ok && data.success && data.remittance) {
         setResult(data.remittance)
+        if (!data.duplicate) setPricing(p=>p&&!p.unlimited?{...p,balanceDOP:Math.max(0,(p.balanceDOP||0)-total)}:p)
       } else {
         setMessage(data.error || "No se pudo procesar el envío. Revisa el estado de la operación.")
         if (data.providerCode || data.remittance?.status === "failed") setResult({ status: "failed", id: data.remittance?.id || attempt.current.key })
@@ -66,6 +74,7 @@ export function HispaPayForm({ privateMode = false }: { privateMode?: boolean })
   if(privateMode && !pricing?.enabled) return <p>{pricing ? 'Acceso restringido. Solicita autorización al administrador.' : 'Verificando acceso…'}</p>
   return <div className="mx-auto max-w-3xl space-y-5 pb-12">
     <div><h1 className="text-3xl font-black">HispaPay</h1><p className="text-muted-foreground">Envía desde República Dominicana a billeteras de Haití.</p></div>
+    <div className="rounded-xl border bg-emerald-500/10 p-4"><p className="text-sm">Saldo disponible HispaPay</p><p className="text-2xl font-bold">{pricing?.unlimited ? 'Ilimitado' : `RD$${money(pricing?.balanceDOP || 0)}`}</p></div>
     <Card><CardHeader><CardTitle>Canal de envío</CardTitle></CardHeader><CardContent className="grid grid-cols-2 gap-3">
       {(["NatCash", "MonCash"] as const).map(channel => <button key={channel} type="button" disabled={busy || review} onClick={() => setOperator(channel)} aria-pressed={operator === channel} className={`flex items-center gap-3 rounded-xl border-2 p-4 text-left ${operator === channel ? channel === "NatCash" ? "border-blue-600 bg-blue-500/10" : "border-red-700 bg-red-500/10" : "border-border"}`}><Smartphone className={channel === "NatCash" ? "text-blue-600" : "text-red-700"}/><span className="font-bold">{channel}</span></button>)}
     </CardContent></Card>
@@ -89,7 +98,8 @@ export function HispaPayForm({ privateMode = false }: { privateMode?: boolean })
       {!review && <Button className="w-full" disabled={!valid} onClick={() => { setMessage(""); setReview(true) }}>Revisar envío <ArrowRight className="ml-2 h-4 w-4"/></Button>}
       {review && !result && <div className="space-y-3 rounded-xl border p-4"><p className="font-bold">Confirmar {operator}</p><p className="text-sm">{recipientName} · +{normalizedPhone} · RD${money(dop)} → {money(receive)} HTG</p><Button className="w-full" disabled={busy} onClick={submit}>{busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin"/> : <Send className="mr-2 h-4 w-4"/>}{attempt.current ? "Consultar o confirmar operación" : "Confirmar envío"}</Button>{!attempt.current && <Button variant="outline" className="w-full" onClick={() => setReview(false)}>Editar datos</Button>}</div>}
       {message && <p role="alert" className="rounded-lg border p-3 text-sm">{message}</p>}
-      {result && <div className="space-y-3 rounded-xl border p-4"><p className="font-bold">{result.status === "completed" ? "Envío confirmado" : result.status === "pending" ? "Envío pendiente de confirmación" : result.status === "failed" ? "Envío rechazado" : "Envío en revisión"}</p><p className="break-all text-xs text-muted-foreground">Referencia: {result.txId || result.id}</p>{["completed", "failed"].includes(result.status) && <Button variant="outline" onClick={() => { attempt.current = null; setResult(null); setReview(false); setMessage(""); setAmount(""); setPhone(""); setRecipientName(""); setSenderName("") }}>Nueva remesa</Button>}</div>}
+      {result && ['pending','completed'].includes(result.status) && <div className="space-y-3 rounded-xl border p-4"><p className="text-sm">{receiptMessage}</p><div className="flex flex-wrap gap-2"><Button variant="outline" onClick={receipt}>Descargar recibo PDF 58 mm</Button><Button variant="outline" onClick={()=>navigator.clipboard.writeText(receiptMessage).catch(()=>setMessage('No se pudo copiar'))}>Copiar mensaje</Button><Button asChild variant="outline"><a href={`https://wa.me/?text=${encodeURIComponent(receiptMessage)}`} target="_blank" rel="noopener noreferrer">Compartir WhatsApp</a></Button></div></div>}
+      {result && <div className="space-y-3 rounded-xl border p-4"><p className="font-bold">{result.status === "completed" ? "Envío confirmado" : result.status === "pending" ? "Envío pendiente de confirmación" : result.status === "failed" ? "Envío rechazado" : "Envío en revisión"}</p><p className="break-all text-xs text-muted-foreground">Referencia: {result.txId || result.id}</p>{["pending", "completed", "failed"].includes(result.status) && <Button variant="outline" onClick={() => { attempt.current = null; setResult(null); setReview(false); setMessage(""); setAmount(""); setPhone(""); setRecipientName(""); setSenderName("") }}>Nueva remesa</Button>}</div>}
     </CardContent></Card>
   </div>
 }

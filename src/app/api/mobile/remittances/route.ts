@@ -161,7 +161,9 @@ export async function POST(req: NextRequest) {
       const rateDOP = effectiveRates.usdToDop;
       const pricing = isHispaPay ? (await transaction.get(adminDb.collection('server_config').doc('hispapay_pricing'))).data() : undefined;
       const access = isPrivateHispaPay ? (await transaction.get(adminDb.collection('hispapay_access').doc(identity.uid))).data() : undefined;
-      if (isPrivateHispaPay && access?.enabled !== true) throw new MobileApiError(403, 'El administrador debe autorizar este módulo');
+      const unlimitedHispaPay = isHispaPay && identity.role === 'admin' && profile.canAccessSettings !== false;
+      if (isHispaPay && identity.role === 'admin' && !unlimitedHispaPay) throw new MobileApiError(403, 'Acceso restringido');
+      if (isPrivateHispaPay && !unlimitedHispaPay && access?.enabled !== true) throw new MobileApiError(403, 'El administrador debe autorizar este módulo');
       const rateDOPToHTG = isHispaPay ? Number(pricing?.rate ?? (isPrivateHispaPay ? 1.9 : 2)) : effectiveRates.dopToHtg;
       const privateFee = Number(access?.fee ?? 10);
       if (isPrivateHispaPay && (!Number.isFinite(privateFee) || privateFee < 0 || privateFee > 100 || !Number.isFinite(rateDOPToHTG) || rateDOPToHTG <= 0)) throw new MobileApiError(422,'Configuración inválida');
@@ -181,6 +183,20 @@ export async function POST(req: NextRequest) {
       if (isPrivateHispaPay && (Number(body.expectedTotalDOP) !== totalDOP || Number(body.expectedAmountHTG) !== amountHTG)) throw new MobileApiError(409, 'La cotización cambió. Actualiza la tasa y revisa el envío.');
       const benefitRatePercent = Math.max(0, Math.min(100, Number(profile.benefitRatePercent || 0)));
       const benefitEarnedDOP = roundMoney(amountDOP * benefitRatePercent / 100);
+
+      // El saldo de envío HispaPay es independiente de la billetera general y del fondo HTG de los pagadores.
+      if (isHispaPay) {
+        const fundsRef = adminDb.collection('hispapay_agent_balances').doc(identity.uid);
+        const funds = (await transaction.get(fundsRef)).data() || {};
+        const available = roundMoney(Number(funds.DOP || 0));
+        if (!unlimitedHispaPay && (!Number.isFinite(available) || available < totalDOP)) throw new MobileApiError(409, `Saldo HispaPay insuficiente. Disponible: RD$${available.toFixed(2)}`);
+        const remaining = unlimitedHispaPay ? available : roundMoney(available - totalDOP);
+        if (!unlimitedHispaPay) transaction.set(fundsRef, {DOP:remaining}, {merge:true});
+        transaction.create(fundsRef.collection('movements').doc(`send_${remittanceId}`), {type:'remittance_send',amount:totalDOP,currency:'DOP',orderId:remittanceId,unlimited:unlimitedHispaPay,createdAt:FieldValue.serverTimestamp(),createdAtIso:new Date().toISOString()});
+        transaction.set(accountingLedgerRef,{type:'hispapay_send',direction:'out',amountDOP:totalDOP,principalAmountDOP:amountDOP,commissionDOP:isPrivateHispaPay?commissionDOP:roundMoney(amountDOP*feePercent/100),affectsProviderBalance:false,targetUid:identity.uid,targetName:identity.name,operator,status:'reserved',performedBy:identity.email,createdAt:FieldValue.serverTimestamp()});
+        transaction.create(remittanceRef,{userId:identity.uid,userEmail:identity.email,senderName,operator,recipientPhone,recipientName,module:'hispapay',pricingMode:isPrivateHispaPay?'additional_fee':'deducted_fee',amount:totalDOP,sourceCurrency:'DOP',amountUSD,amountDOP,commissionDOP:isPrivateHispaPay?commissionDOP:roundMoney(amountDOP*feePercent/100),totalDOP,feePercent,feeUSD,amountHTG,rateDOPToHTG,benefitEarnedDOP:0,accountMode:'prepaid',status:'pending',idempotencyKey,createdAt:FieldValue.serverTimestamp(),createdAtIso:new Date().toISOString()});
+        return {duplicate:false,balance:available,newBalance:remaining,sourceAmount:totalDOP,sourceCurrency:'DOP',amountDOP,rateHTG,rateDOP,rateDOPToHTG,feeUSD,feePercent,deliveredUSD,amountHTG,benefitRatePercent:0,benefitEarnedDOP:0,accountMode:'prepaid'};
+      }
 
       if (balance < sourceAmount) {
         throw new MobileApiError(409, `Saldo insuficiente. Disponible: ${currencySymbol(sourceCurrency)}${balance.toFixed(2)}`);
@@ -245,7 +261,7 @@ export async function POST(req: NextRequest) {
       await Promise.allSettled((hispaPayAgents?.docs || []).map(agent => createAndPushMobileNotification(agent.id, {
         type: 'remittance', title: `Nueva remesa HispaPay ${operator}`, body: `Aceptar envío de ${reservation.amountHTG.toFixed(2)} HTG al +${recipientPhone}.`, referenceId: remittanceId,
       })));
-      return NextResponse.json({ success: true, remittance: { id: remittanceId, status: 'pending', operator, recipientPhone, amountHTG: reservation.amountHTG } });
+      return NextResponse.json({ success: true, remittance: { id: remittanceId, status: 'pending', operator, recipientPhone, recipientName, senderName, amountHTG: reservation.amountHTG, amountDOP:reservation.amountDOP,totalDOP:reservation.sourceAmount,feePercent:reservation.feePercent,rateDOPToHTG:reservation.rateDOPToHTG,createdAtIso:new Date().toISOString() } });
     }
 
     let provider: any;

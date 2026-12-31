@@ -15,11 +15,15 @@ export async function GET(req: NextRequest) {
       await requireAdmin(req, { requireSettings: true });
       const users = await adminDb.collection('users').get();
       const permissions = await adminDb.collection('hispapay_access').get();
+      const funds = await adminDb.collection('hispapay_agent_balances').get();
+      const balances = new Map(funds.docs.map(d=>[d.id,Number(d.data().DOP || 0)]));
       const byUid = new Map(permissions.docs.map(d => [d.id,d.data()]));
-      return NextResponse.json({rate,users:users.docs.map(d=>({uid:d.id,name:d.data().name || d.data().email,email:d.data().email || '',enabled:byUid.get(d.id)?.enabled === true,fee:Number(byUid.get(d.id)?.fee ?? 10)}))});
+      return NextResponse.json({rate,users:users.docs.map(d=>({uid:d.id,name:d.data().name || d.data().email,email:d.data().email || '',role:d.data().role,enabled:byUid.get(d.id)?.enabled === true,fee:Number(byUid.get(d.id)?.fee ?? 10),balanceDOP:balances.get(d.id) || 0}))});
     }
     const access = (await adminDb.collection('hispapay_access').doc(identity.uid).get()).data();
-    return NextResponse.json({rate,legacyRate:Number(config.rate ?? 2),enabled:access?.enabled === true,fee:Number(access?.fee ?? 10)});
+    const unlimited = identity.role === 'admin' && identity.profile.canAccessSettings !== false;
+    const balance = (await adminDb.collection('hispapay_agent_balances').doc(identity.uid).get()).data();
+    return NextResponse.json({rate,legacyRate:Number(config.rate ?? 2),enabled:unlimited || access?.enabled === true,fee:Number(access?.fee ?? 10),unlimited,balanceDOP:Number(balance?.DOP || 0)});
   } catch { return NextResponse.json({error:'Acceso restringido'}, {status:403}); }
 }
 export async function POST(req: NextRequest) {

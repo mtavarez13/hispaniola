@@ -20,8 +20,8 @@ async function loadBrandLogo() {
   })
 }
 
-async function createReceipt(transaction: HaitiDepositTransaction, identity?: ReceiptIdentity) {
-  const doc = new jsPDF({ unit: "mm", format: [58, 150], orientation: "portrait" })
+async function createReceipt(transaction: HaitiDepositTransaction, identity?: ReceiptIdentity, totalDOP?: number) {
+  const doc = new jsPDF({ unit: "mm", format: [58, totalDOP === undefined ? 150 : 175], orientation: "portrait" })
   const center = 29
   const left = 4
   const right = 54
@@ -87,6 +87,7 @@ async function createReceipt(transaction: HaitiDepositTransaction, identity?: Re
     row("TARIFA", `${money(transaction.feeAmount ?? transaction.feeUSD ?? 0)} ${transaction.sourceCurrency || "USD"}`)
   }
   row("MONTO RECIBIDO", `${money(transaction.amountHTG)} HTG`, true)
+  if (totalDOP !== undefined) row("TOTAL A PAGAR", `${money(totalDOP)} DOP`, true)
   rule()
   centered("Conserve este comprobante", 7, true)
   centered("Gracias por usar HispaniolaPay", 7)
@@ -94,8 +95,8 @@ async function createReceipt(transaction: HaitiDepositTransaction, identity?: Re
   return doc
 }
 
-export async function downloadRemittanceReceipt58mm(transaction: HaitiDepositTransaction, identity?: ReceiptIdentity) {
-  const doc = await createReceipt(transaction, identity)
+export async function downloadRemittanceReceipt58mm(transaction: HaitiDepositTransaction, identity?: ReceiptIdentity, totalDOP?: number) {
+  const doc = await createReceipt(transaction, identity, totalDOP)
   const reference = String(transaction.transactionId || transaction.txId || transaction.id).replace(/[^a-z0-9_-]/gi, "-")
   doc.save(`HispaniolaPay_${transaction.operator}_${reference}_58mm.pdf`)
 }
